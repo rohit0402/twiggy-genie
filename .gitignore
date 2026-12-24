@@ -1,0 +1,15 @@
+# Environment & secrets (matches .env anywhere in the repo)
+.env
+.env.*
+!.env.example
+
+# Python / Backend
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Node / Frontend (for later)
+node_modules/
+dist/
+.DS_Store

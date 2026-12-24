@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+alembic
+pydantic-settings
+python-jose[cryptography]
+passlib[bcrypt]
+bcrypt
+email-validator
+mcp==1.30.0
+httpx
+pytest
+pytest-asyncio
+google-genai
+groq
