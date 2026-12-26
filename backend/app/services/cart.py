@@ -5,7 +5,7 @@ from app.models import Cart, CartItem, Dish, Restaurant
 from app.services.safety import check_dish_safety
 
 
-def add_to_cart(db, user_id, profile, dish_id, quantity):
+def add_to_cart(db, user_id, profile, dish_id, quantity, commit: bool = True):
     if quantity < 1 or quantity > 20:
         raise ValueError("Quantity must be between 1 and 20")
 
@@ -60,7 +60,8 @@ def add_to_cart(db, user_id, profile, dish_id, quantity):
 
     cart.version += 1
 
-    db.commit()
+    if commit:
+        db.commit()
     return cart
 
 

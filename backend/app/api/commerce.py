@@ -26,11 +26,16 @@ class PlaceOrderRequest(BaseModel):
     high_value_acknowledged: bool = False
 
 
+
 @router.get("/restaurants")
 def restaurants(
     city: str,
     cuisine: str | None = None,
+    veg_only: bool = False,
+    max_price_band: int | None = None,
+    max_dish_price: float | None = None,
     min_rating: float | None = None,
+    max_delivery_eta_minutes: int | None = None,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
@@ -40,19 +45,38 @@ def restaurants(
 
     if not profile:
         raise HTTPException(400, "User profile missing")
-    
-    return [
-        {
-            "id": r.id,
-            "name": r.name,
-            "cuisine": r.cuisine,
-            "rating": r.rating,
-            "price_band": r.price_band,
-        }
-        for r in search_restaurants(
-            db, city, profile=profile, cuisine=cuisine, min_rating=min_rating
+
+    try:
+        results = search_restaurants(
+            db,
+            city,
+            profile=profile,
+            cuisine=cuisine,
+            veg_only=veg_only,
+            max_price_band=max_price_band,
+            max_dish_price=max_dish_price,
+            min_rating=min_rating,
+            max_delivery_eta_minutes=max_delivery_eta_minutes,
         )
-    ]
+
+        return [
+            {
+                "id": r.id,
+                "name": r.name,
+                "cuisine": r.cuisine,
+                "rating": r.rating,
+                "price_band": r.price_band,
+                "estimated_eta_minutes": (
+                    r.estimated_eta_minutes
+                    if max_delivery_eta_minutes is not None
+                    else None
+                ),
+            }
+            for r in results
+        ]
+
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/restaurants/{restaurant_id}/menu")

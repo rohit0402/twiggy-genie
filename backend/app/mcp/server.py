@@ -40,9 +40,15 @@ def get_authenticated_user(ctx: Context):
             settings.JWT_SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
         )
+    except JWTError as exc:
+        print("MCP JWT decode failed:", type(exc).__name__, str(exc))
+        raise ValueError("INVALID_TOKEN: JWT decode failed")
+
+    try:
         user_id = uuid.UUID(payload["sub"])
-    except (JWTError, ValueError, KeyError):
-        raise ValueError("INVALID_TOKEN: Authentication failed")
+    except (ValueError, KeyError, TypeError) as exc:
+        print("MCP JWT subject failed:", type(exc).__name__, str(exc))
+        raise ValueError("INVALID_TOKEN: Invalid user ID in token")
 
     db = SessionLocal()
     try:
@@ -66,20 +72,21 @@ def get_user_context(ctx: Context):
 
 
 
+
 @mcp.tool()
 def search_restaurants(
     ctx: Context,
     city: str = "",
     cuisine: str = "",
     veg_only: bool = False,
+    max_dish_price: float | None = None,
     min_rating: float = 0,
+    max_delivery_eta_minutes: int | None = None,
 ) -> list[dict[str, Any]]:
     """
-    Search open restaurants.
-    Uses the user's profile city when city is omitted.
-    Automatically enforces dietary and allergen restrictions.
-    veg_only means the restaurant has at least one matching vegetarian dish,
-    not that its entire menu is vegetarian.
+    Search open restaurants using the user's dietary and allergen profile.
+    ETA filtering requires saved delivery coordinates.
+    ETA includes dish preparation and estimated travel time.
     """
     from app.services.restaurant import search_restaurants as search
 
@@ -91,16 +98,12 @@ def search_restaurants(
         ).first()
 
         if not profile or not profile.diet or profile.allergens is None:
-            raise ValueError(
-                "PROFILE_REQUIRED: Complete dietary profile required"
-            )
+            raise ValueError("PROFILE_REQUIRED: Complete dietary profile required")
 
         resolved_city = (city or "").strip() or (profile.city or "").strip()
 
         if not resolved_city:
-            raise ValueError(
-                "CITY_REQUIRED: Please provide a city or add one to your profile"
-            )
+            raise ValueError("CITY_REQUIRED: Please provide a city or add one to your profile")
 
         restaurants = search(
             db,
@@ -108,30 +111,37 @@ def search_restaurants(
             profile=profile,
             cuisine=cuisine.strip() or None,
             veg_only=veg_only,
+            max_dish_price=max_dish_price,
             min_rating=min_rating or None,
+            max_delivery_eta_minutes=max_delivery_eta_minutes,
         )
 
-        match_reason = (
-            "At least one vegetarian dish matches the user's dietary "
-            "and allergen restrictions. The restaurant may also serve "
-            "non-vegetarian dishes."
-            if veg_only
-            else
-            "At least one menu item matches the user's dietary "
-            "and allergen restrictions."
+        price_note = (
+            f" priced at or below ₹{max_dish_price}"
+            if max_dish_price is not None else ""
         )
 
-        return [
-            {
+        results = []
+
+        for r in restaurants:
+            item = {
                 "id": r.id,
                 "name": r.name,
                 "cuisine": r.cuisine,
                 "rating": r.rating,
                 "price_band": r.price_band,
-                "match_reason": match_reason,
+                "match_reason": (
+                    f"At least one dish{price_note} matches the user's "
+                    "dietary and allergen restrictions."
+                ),
             }
-            for r in restaurants
-        ]
+
+            if max_delivery_eta_minutes is not None:
+                item["estimated_eta_minutes"] = r.estimated_eta_minutes
+
+            results.append(item)
+
+        return results
 
     finally:
         db.close()
@@ -175,6 +185,88 @@ def get_menu(ctx: Context, restaurant_id: str) -> dict:
 
 
 @mcp.tool()
+def update_delivery_location(
+    ctx: Context,
+    address: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    confirm_change: bool = False,
+) -> dict:
+    """Save or change the user's delivery address and coordinates."""
+
+    import httpx
+
+    db, user_id = get_user_context(ctx)
+
+    try:
+        profile = db.query(UserProfile).filter(
+            UserProfile.user_id == user_id
+        ).first()
+
+        if not profile:
+            raise ValueError("PROFILE_REQUIRED")
+
+        if profile.address and not confirm_change:
+            if address.strip() != profile.address.strip():
+                raise ValueError(
+                    "LOCATION_CHANGE_CONFIRMATION_REQUIRED: "
+                    "Ask the user to confirm changing their saved location."
+                )
+
+        if latitude is not None or longitude is not None:
+            if latitude is None or longitude is None:
+                raise ValueError("Both coordinates are required")
+
+            if not -90 <= latitude <= 90:
+                raise ValueError("Invalid latitude")
+
+            if not -180 <= longitude <= 180:
+                raise ValueError("Invalid longitude")
+
+        else:
+            if not address.strip():
+                raise ValueError("Address is required")
+
+            response = httpx.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": address,
+                    "format": "json",
+                    "limit": 1,
+                },
+                headers={"User-Agent": "TwiggyGenie/1.0"},
+                timeout=15,
+            )
+            response.raise_for_status()
+            results = response.json()
+
+            if not results:
+                raise ValueError("Address could not be located")
+
+            latitude = float(results[0]["lat"])
+            longitude = float(results[0]["lon"])
+
+        profile.address = address.strip() or (
+            f"{latitude}, {longitude}"
+        )
+        profile.delivery_lat = latitude
+        profile.delivery_lng = longitude
+
+        db.commit()
+
+        return {
+            "success": True,
+            "address": profile.address,
+            "delivery_lat": latitude,
+            "delivery_lng": longitude,
+            "message": "Delivery location updated successfully",
+        }
+
+    finally:
+        db.close()
+
+
+@mcp.tool()
 def add_to_cart(
     ctx: Context,
     dish_id: str,
@@ -209,23 +301,6 @@ def view_cart(ctx: Context) -> dict:
     finally:
         db.close()
 
-
-@mcp.tool()
-def clear_cart(ctx: Context) -> dict:
-    """
-    Clear all items from the authenticated user's cart.
-
-    Only call this after the user explicitly confirms that
-    they want to discard their existing cart.
-    """
-    from app.services.cart import clear_cart as clear
-
-    db, user_id = get_user_context(ctx)
-
-    try:
-        return clear(db, user_id)
-    finally:
-        db.close()
 
 
 @mcp.tool()

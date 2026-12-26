@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import String, Boolean, Numeric, JSON
+from sqlalchemy import String, Boolean, Numeric, JSON, ForeignKey, Float
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from sqlalchemy import ForeignKey
@@ -32,3 +32,5 @@ class UserProfile(Base):
     diet: Mapped[str] = mapped_column(String(30))
     allergens: Mapped[list] = mapped_column(JSON, default=list)
     default_budget: Mapped[float] = mapped_column(Numeric(10, 2), default=500)
+    delivery_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    delivery_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
