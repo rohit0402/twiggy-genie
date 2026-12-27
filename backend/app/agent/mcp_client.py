@@ -1,7 +1,7 @@
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
-
+import os
 
 class GenieMCPClient:
     def __init__(self, token: str):
@@ -12,7 +12,7 @@ class GenieMCPClient:
 
     async def connect(self):
         self._client_context = streamablehttp_client(
-            "http://127.0.0.1:8000/mcp/",
+            f"http://127.0.0.1:{os.getenv('PORT', '8000')}/mcp/",
             headers={"Authorization": f"Bearer {self.token}"},
         )
 

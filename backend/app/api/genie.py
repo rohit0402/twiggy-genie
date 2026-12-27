@@ -12,10 +12,16 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 import re
 from app.agent.intent_router import route_intent
-from app.models import Cart, UserProfile, Restaurant, Dish, OrderConfirmation, PendingAction
+from app.models import (
+    Cart,
+    UserProfile,
+    Restaurant,
+    Dish,
+    OrderConfirmation,
+    PendingAction,
+)
 from app.core.dependencies import get_current_user
 from app.db.session import SessionLocal
-from app.models import Cart, UserProfile, Restaurant, OrderConfirmation, PendingAction
 from app.agent.agent import TwiggyAgent
 from app.agent.nlu import understand_intent
 from app.services.restaurant import get_menu, search_restaurants
@@ -26,7 +32,6 @@ from app.services.cart import (
     add_to_cart,
     view_cart,
 )
-from app.services.restaurant import get_menu
 from app.services.pending_actions import (
     create_pending_action,
     resolve_pending_action,
@@ -215,11 +220,6 @@ def direct_response(intent, db, user):
             return None
         
         if not profile:
-                return {
-                    "reply": "Please complete your dietary profile before searching restaurants.",
-                    "tool_calls": [],
-            }
-        if not profile:
             return {
                 "reply": "Please complete your dietary profile before ordering.",
                 "tool_calls": [],
@@ -282,6 +282,7 @@ def direct_response(intent, db, user):
             "tool_calls": [],
         }
 
+
     if intent["intent"] == "SEARCH_RESTAURANTS":
         if not profile:
             return {
@@ -304,23 +305,7 @@ def direct_response(intent, db, user):
             set(profile.allergens or []) | set(request_allergens)
         )
 
-        cart = (
-            db.query(Cart)
-            .filter(Cart.user_id == user.id)
-            .with_for_update()
-            .first()
-        )
-
-        if not cart:
-            cart = Cart(user_id=user.id)
-            db.add(cart)
-            db.flush()
-
-        cart.request_allergens = list(
-            set(cart.request_allergens or []) | set(request_allergens)
-        )
-        db.commit()
-
+        # Search restaurants
         restaurants = search_restaurants(
             db=db,
             city=city,
@@ -333,8 +318,37 @@ def direct_response(intent, db, user):
             spicy=intent.get("spicy", False),
         )
 
-        dish_query = intent.get("dish_query", "").lower().strip()
+        # Browsing must NEVER add dishes to the cart.
+        # Only an explicit ordering request can continue below.
         is_order_request = intent.get("is_order_request", False)
+
+        if not is_order_request:
+            restaurant_results = [
+                {
+                    "id": restaurant.id,
+                    "name": restaurant.name,
+                    "city": restaurant.city,
+                    "cuisine": restaurant.cuisine,
+                    "rating": restaurant.rating,
+                }
+                for restaurant in restaurants
+            ]
+
+            return {
+                "reply": {
+                    "restaurants": restaurant_results,
+                    "count": len(restaurant_results),
+                    "message": (
+                        f"Found {len(restaurant_results)} restaurants in {city}."
+                        if restaurant_results
+                        else f"No matching restaurants found in {city}."
+                    ),
+                },
+                "tool_calls": [],
+            }
+
+        # From here onward, only explicit order requests are handled.
+        dish_query = intent.get("dish_query", "").lower().strip()
 
         selected = None
 
@@ -361,7 +375,9 @@ def direct_response(intent, db, user):
 
                 if max_eta is not None:
                     eta = calculate_eta_minutes(
-                        restaurant, search_profile, dish.prep_minutes
+                        restaurant,
+                        search_profile,
+                        dish.prep_minutes,
                     )
                     if eta is None or eta > max_eta:
                         continue
@@ -399,7 +415,7 @@ def direct_response(intent, db, user):
 
             return {
                 "reply": (
-                    f"I couldn't find {dish_query} in {city}. "
+                    f"I couldn't find {dish_query or 'a matching dish'} in {city}. "
                     "Would you like to try another dish or city?"
                 ),
                 "tool_calls": [],
@@ -407,7 +423,25 @@ def direct_response(intent, db, user):
 
         restaurant, dish, eta = selected
 
+        # Update cart only for explicit order requests.
         try:
+            cart = (
+                db.query(Cart)
+                .filter(Cart.user_id == user.id)
+                .with_for_update()
+                .first()
+            )
+
+            if not cart:
+                cart = Cart(user_id=user.id)
+                db.add(cart)
+                db.flush()
+
+            cart.request_allergens = list(
+                set(cart.request_allergens or []) | set(request_allergens)
+            )
+            db.commit()
+
             add_to_cart(
                 db=db,
                 user_id=user.id,
@@ -417,17 +451,19 @@ def direct_response(intent, db, user):
             )
 
             preview = preview_order(db, user.id)
-            cart = view_cart(db, user.id)
+            cart_view = view_cart(db, user.id)
 
             return {
                 "reply": {
                     "message": (
                         f"I found {dish.name} at {restaurant.name}. "
                         f"Price: ₹{dish.price}. "
-                        f"Estimated delivery: {eta if eta is not None else 'Not available'} minutes. "
-                        "Your cart is ready. Please review the order and reply YES to confirm or NO to cancel."
+                        f"Estimated delivery: "
+                        f"{eta if eta is not None else 'Not available'} minutes. "
+                        "Your cart is ready. Please review the order "
+                        "and reply YES to confirm or NO to cancel."
                     ),
-                    "cart": cart,
+                    "cart": cart_view,
                     "selected_dish": {
                         "id": dish.id,
                         "name": dish.name,
@@ -447,6 +483,7 @@ def direct_response(intent, db, user):
                 "reply": str(exc),
                 "tool_calls": [],
             }
+
 
     
     if intent["intent"] == "SEARCH_RESTAURANT_NAME":
