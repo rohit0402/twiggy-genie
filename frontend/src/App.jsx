@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import "./App.css";
 
-const API = "http://127.0.0.1:8000";
+const API = "";
 
 async function api(path, token, options = {}) {
   const response = await fetch(`${API}${path}`, {
@@ -574,3 +574,4 @@ function CartDetails({ cart }) {
 }
 
 export default App;
+
