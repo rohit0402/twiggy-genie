@@ -6,7 +6,9 @@
       "allergens": [
         "peanut"
       ],
-      "city": "Bengaluru"
+      "city": "Bengaluru",
+      "delivery_lat": 13.04221,
+      "delivery_lng": 77.61355
     },
     "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
     "expect": {

@@ -1,6 +1,8 @@
 
 from datetime import datetime, timezone
-from app.models import Order
+
+from app.models import Order, OrderItem, Restaurant, UserProfile
+
 STAGES = [
     ("PLACED", 0),
     ("ACCEPTED", 60),
@@ -41,9 +43,52 @@ def track_order(db, user_id, order_id):
     if not order:
         raise ValueError("Order not found")
 
+    status = get_order_status(order)
+
+    restaurant = db.query(Restaurant).filter(
+        Restaurant.id == order.restaurant_id
+    ).first()
+
+    profile = db.query(UserProfile).filter(
+        UserProfile.user_id == user_id
+    ).first()
+
+    items = db.query(OrderItem).filter(
+        OrderItem.order_id == order.id
+    ).all()
+
     return {
         "order_id": str(order.id),
-        "status": get_order_status(order),
+        "status": status,
         "total": str(order.total),
         "created_at": order.created_at.isoformat(),
+        "restaurant": restaurant.name if restaurant else None,
+        "delivery_address": profile.address if profile else None,
+        "can_cancel": status in {"PLACED", "ACCEPTED"},
+        "items": [
+            {
+                "dish_name": item.dish_name,
+                "quantity": item.quantity,
+                "unit_price": str(item.unit_price),
+                "subtotal": str(item.unit_price * item.quantity),
+            }
+            for item in items
+        ],
+        "timeline": [
+            {
+                "status": stage,
+                "completed": (
+                    stage == status
+                    or (
+                        status in [s[0] for s in STAGES]
+                        and STAGES.index((stage, threshold))
+                        < next(
+                            i for i, s in enumerate(STAGES)
+                            if s[0] == status
+                        )
+                    )
+                ),
+            }
+            for stage, threshold in STAGES
+        ],
     }

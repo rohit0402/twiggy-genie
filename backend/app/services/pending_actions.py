@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
+from app.services.restaurant import get_menu
 
 from app.models import PendingAction, Cart, CartItem, UserProfile
 from app.services.cart import add_to_cart
@@ -67,6 +68,49 @@ def resolve_pending_action(db: Session, user_id, approved: bool):
             return {
                 "success": False,
                 "message": "Confirmation expired. Please try again.",
+            }
+
+        if action.action_type == "OPEN_RESTAURANT_MENU":
+            if not approved:
+                action.consumed = True
+                db.commit()
+                return {
+                    "success": True,
+                    "message": "Okay, I won't open that restaurant.",
+                }
+
+            profile = db.query(UserProfile).filter(
+                UserProfile.user_id == user_id
+            ).first()
+
+            if not profile:
+                raise ValueError("User profile not found")
+
+            menu = get_menu(
+                db=db,
+                restaurant_id=action.payload["restaurant_id"],
+                profile=profile,
+            )
+
+            action.consumed = True
+            db.commit()
+
+            restaurant = menu["restaurant"]
+            dishes = menu["dishes"]
+
+            dish_list = "\n".join(
+                f"- {dish.name}: ₹{dish.price}"
+                for dish in dishes
+            )
+
+            return {
+                "success": True,
+                "message": (
+                    f"Menu for {restaurant.name}:\n"
+                    f"{dish_list}\n"
+                    f"{menu['excluded_dish_count']} dishes excluded "
+                    "due to your dietary restrictions."
+                ),
             }
 
         cart = (

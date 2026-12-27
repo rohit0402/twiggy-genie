@@ -4,9 +4,9 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-
+import copy
 from app.models import Cart, CartItem, Dish, Restaurant, OrderConfirmation
-
+from types import SimpleNamespace
 
 def get_cart_snapshot(db, user_id):
     cart = db.query(Cart).filter(Cart.user_id == user_id).first()
@@ -72,8 +72,20 @@ def preview_order(db, user_id):
 
     cart, rows, total, cart_hash = get_cart_snapshot(db, user_id)
 
+    effective_profile = SimpleNamespace(
+    diet=profile.diet,
+    allergens=list(
+        set(profile.allergens or [])
+        | set(cart.request_allergens or [])
+    ),
+)
+    effective_profile.allergens = list(
+        set(profile.allergens or [])
+        | set(cart.request_allergens or [])
+    )
+
     for item, dish in rows:
-        allowed, reason = check_dish_safety(dish, profile)
+        allowed, reason = check_dish_safety(dish, effective_profile)
         if not allowed:
             raise ValueError(
                 f"SAFETY_CHECK_FAILED: {dish.name}: {reason}"

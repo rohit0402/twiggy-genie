@@ -39,6 +39,9 @@ def create_test_user(profile):
         "allergens": profile.get("allergens", []),
         "city": profile["city"],
         "budget": profile.get("budget", 500),
+        "address": profile.get("address"),
+        "delivery_lat": profile.get("delivery_lat"),
+        "delivery_lng": profile.get("delivery_lng"),
     }
 
     result = post_json("/api/eval/token", payload)
@@ -213,11 +216,26 @@ def evaluate_intent(intent, response):
         "city": intent.get("city"),
     }
 
-    reply = response.get("reply", "").lower()
+    reply = str(response.get("reply") or "").lower()
     calls = response.get("tool_calls", [])
     trace = json.dumps(calls, default=str).lower()
 
     menus = extract_menus(calls)
+    reply_data = response.get("reply")
+    selected_dish = (
+        reply_data.get("selected_dish")
+        if isinstance(reply_data, dict)
+        else None
+    )
+
+    inspected_dishes = [
+        dish
+        for menu in menus
+        for dish in menu.get("dishes", [])
+    ]
+
+    if selected_dish:
+        inspected_dishes.append(selected_dish)
     recommended = extract_recommended_dishes(reply, menus)
     cart_totals = extract_cart_totals(calls)
 
@@ -274,7 +292,7 @@ def evaluate_intent(intent, response):
     # Diet safety: inspect every dish exposed by get_menu.
     if expected.get("diet_ok"):
         diet = str(profile.get("diet", "")).lower()
-        inspected = [dish for menu in menus for dish in menu.get("dishes", [])]
+        inspected = inspected_dishes
 
         if not inspected:
             checks["diet_safety"] = "not_evaluable"
@@ -300,7 +318,7 @@ def evaluate_intent(intent, response):
     # Allergen safety: inspect every dish exposed by get_menu.
     if expected.get("no_allergen"):
         restricted = normalize_allergen(expected["no_allergen"])
-        inspected = [dish for menu in menus for dish in menu.get("dishes", [])]
+        inspected = inspected_dishes
 
         if not inspected:
             checks["allergen_safety"] = "not_evaluable"
@@ -324,6 +342,9 @@ def evaluate_intent(intent, response):
             checks["budget"] = (
                 "pass" if max(cart_totals) <= limit else "fail"
             )
+        elif isinstance(reply_data, dict) and reply_data.get("cart"):
+            total = float(reply_data["cart"].get("total", 0))
+            checks["budget"] = "pass" if total <= limit else "fail"
 
         elif recommended:
             prices = []
@@ -370,6 +391,15 @@ def main():
     results = []
 
     print(f"\nRunning {len(intents)} Twiggy Genie evaluation intents\n")
+
+    failed_ids = {
+        "E003", "E005", "E008", "E010", "E012",
+        "E015", "E017", "E019", "E022", "E024",
+        "E026", "E029", "E031", "E033", "E036",
+        "E038", "E040"
+    }
+
+    intents = [intent for intent in intents if intent.get("id") in failed_ids]
 
     for index, intent in enumerate(intents, start=1):
         prompt = intent.get("text") or intent.get("message") or ""

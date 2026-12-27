@@ -1,9 +1,9 @@
 
 from decimal import Decimal
-
+import copy
 from app.models import Cart, CartItem, Dish, Restaurant
 from app.services.safety import check_dish_safety
-
+from types import SimpleNamespace
 
 def add_to_cart(db, user_id, profile, dish_id, quantity, commit: bool = True):
     if quantity < 1 or quantity > 20:
@@ -20,10 +20,6 @@ def add_to_cart(db, user_id, profile, dish_id, quantity, commit: bool = True):
     if not restaurant or not restaurant.is_open:
         raise ValueError("Restaurant is currently closed")
 
-    allowed, reason = check_dish_safety(dish, profile)
-    if not allowed:
-        raise ValueError(reason)
-
     cart = db.query(Cart).filter(
         Cart.user_id == user_id
     ).with_for_update().first()
@@ -32,6 +28,18 @@ def add_to_cart(db, user_id, profile, dish_id, quantity, commit: bool = True):
         cart = Cart(user_id=user_id)
         db.add(cart)
         db.flush()
+
+    effective_profile = SimpleNamespace(
+    diet=profile.diet,
+    allergens=list(
+        set(profile.allergens or [])
+        | set(cart.request_allergens or [])
+    ),
+)
+
+    allowed, reason = check_dish_safety(dish, effective_profile)
+    if not allowed:
+        raise ValueError(reason)
 
     if cart.restaurant_id and cart.restaurant_id != dish.restaurant_id:
         raise ValueError(
@@ -117,6 +125,7 @@ def clear_cart(db, user_id):
         ).delete(synchronize_session=False)
 
         cart.restaurant_id = None
+        cart.request_allergens = []
         cart.version += 1
 
         db.commit()

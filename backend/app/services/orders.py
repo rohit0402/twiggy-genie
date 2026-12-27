@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
-
+import copy
 from sqlalchemy import delete
 from app.models import (
     Order, OrderItem, OrderConfirmation,
@@ -10,6 +10,7 @@ from app.models import (
 )
 from app.services.confirmation import get_cart_snapshot
 from app.services.safety import check_dish_safety
+from types import SimpleNamespace
 
 
 def place_order(
@@ -79,9 +80,20 @@ def place_order(
     if not restaurant or not restaurant.is_open:
         raise ValueError("Restaurant is closed and cannot accept orders")
 
+    effective_profile = SimpleNamespace(
+    diet=profile.diet,
+    allergens=list(
+        set(profile.allergens or [])
+        | set(locked_cart.request_allergens or [])
+    ),
+)
+    effective_profile.allergens = list(
+        set(profile.allergens or [])
+        | set(locked_cart.request_allergens or [])
+    )
     # Recheck every dish at placement.
     for item, dish in rows:
-        allowed, reason = check_dish_safety(dish, profile)
+        allowed, reason = check_dish_safety(dish, effective_profile)
         if not allowed:
             raise ValueError(f"{dish.name}: {reason}")
 

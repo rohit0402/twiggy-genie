@@ -46,6 +46,7 @@ def search_restaurants(
     max_dish_price: float | None = None,
     min_rating: float | None = None,
     max_delivery_eta_minutes: int | None = None,
+    spicy: bool = False,
 ):
     if not profile or not profile.diet or profile.allergens is None:
         raise ValueError("Complete dietary profile required")
@@ -94,6 +95,11 @@ def search_restaurants(
 
         if max_dish_price is not None and dish.price > max_dish_price:
             continue
+
+        if spicy and (dish.spice_level is None or dish.spice_level < 3):
+            continue
+
+        
 
         restaurant = next(
             (r for r in restaurants if r.id == dish.restaurant_id),

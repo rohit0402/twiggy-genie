@@ -18,6 +18,7 @@ def route_intent(message: str):
     if re.fullmatch(r"(clear|empty|remove everything from) (my )?cart", lower):
         return {"intent": "CLEAR_CART"}
 
+    # Menu by restaurant ID
     match = re.fullmatch(
         r"(show|get|open)( me)? (the )?menu (of |for )?(R\d+)",
         text, re.IGNORECASE,
@@ -25,6 +26,36 @@ def route_intent(message: str):
     if match:
         return {"intent": "GET_MENU", "restaurant_id": match.group(5).upper()}
 
+    # Context-dependent menu references go to the LLM.
+    if re.fullmatch(
+        r"(show|get|open)( me)? (its|their|this|that) menu",
+        lower,
+    ):
+        return {"intent": "LLM_REQUIRED"}
+
+    # Menu by restaurant name
+    match = re.fullmatch(
+        r"(show|get|open)( me)? (the )?menu (of |for )?(.+)",
+        text, re.IGNORECASE,
+    )
+    if match:
+        return {
+            "intent": "SEARCH_RESTAURANT_NAME",
+            "name": match.group(5).strip(),
+        }
+
+    # Open restaurant menu directly
+    match = re.fullmatch(
+        r"(open|show|get)( me)? (.+?) menu",
+        text, re.IGNORECASE,
+    )
+    if match:
+        return {
+            "intent": "SEARCH_RESTAURANT_NAME",
+            "name": match.group(3).strip(),
+        }
+
+    # Add dish
     match = re.fullmatch(
         r"(add|put)\s+(D\d+)(?:\s+(?:quantity\s+)?(\d+))?"
         r"(?:\s+to my cart)?",
@@ -49,6 +80,26 @@ def route_intent(message: str):
             "quantity": int(match.group(3)),
         }
 
+    # Natural-language food ordering
+    order_match = re.search(
+        r"\b(?:order|get|want)\s+(\d+)\s+(.+)",
+        text,
+        re.IGNORECASE,
+    )
+
+    if order_match:
+        return {
+            "intent": "SEARCH_RESTAURANTS",
+            "dish_query": re.sub(
+                r"\s+for\s+the\s+office$",
+                "",
+                order_match.group(2).strip(),
+                flags=re.IGNORECASE,
+            ),
+            "quantity": int(order_match.group(1)),
+            "is_order_request": True,
+        }
+
 
     # Structured restaurant search
     if lower.startswith(("find ", "search ", "show ", "recommend ")):
@@ -66,8 +117,7 @@ def route_intent(message: str):
 
         rating_match = re.search(
             r"(?:rated|rating|above|over|at least)\s*(?:above\s*)?([1-5](?:\.\d+)?)",
-            text,
-            re.IGNORECASE,
+            text, re.IGNORECASE,
         )
 
         price_match = re.search(
@@ -75,59 +125,69 @@ def route_intent(message: str):
             text, re.IGNORECASE,
         )
 
+        eta_match = re.search(
+            r"(?:within|in|under|below)\s*(\d+)\s*(?:minutes?|mins?)",
+            lower,
+        )
+
         veg_only = bool(
             re.search(r"\b(vegetarian|veg only|pure veg)\b", lower)
         )
 
-        if city_match or cuisine_match or veg_only or rating_match or price_match:
+        spicy = bool(re.search(r"\b(spicy|very spicy|hot)\b", lower))
+        allergen_match = re.search(
+            r"\bno\s+([a-z]+)",
+            lower,
+        )
+
+        if (
+    city_match or cuisine_match or veg_only
+    or rating_match or price_match or eta_match
+    or spicy or allergen_match
+):
             result = {"intent": "SEARCH_RESTAURANTS"}
 
             if city_match:
                 result["city"] = city_match.group(1)
-
             if cuisine_match:
                 result["cuisine"] = cuisine_match.group(1)
-
             if veg_only:
                 result["veg_only"] = True
-
             if rating_match:
                 result["min_rating"] = float(rating_match.group(1))
-
             if price_match:
                 result["max_dish_price"] = float(price_match.group(1))
+            if eta_match:
+                result["max_delivery_eta_minutes"] = int(eta_match.group(1))
+            if spicy:
+                result["spicy"] = True
+
+            if allergen_match:
+                result["allergens"] = [allergen_match.group(1)]
 
             return result
 
-        # Restaurant-name search: preserve the name for database matching.
+        # Restaurant-name search
         name_match = re.fullmatch(
             rf"(?:find|search|show|recommend)\s+"
             rf"(?:restaurant\s+)?(.+?)"
             rf"(?:\s+in\s+({CITIES}))?",
-            text,
-            re.IGNORECASE,
+            text, re.IGNORECASE,
         )
 
         if name_match:
             query = name_match.group(1).strip()
 
-            if (
-                query
-                and query.lower() not in {
-                    "something", "restaurants", "food", "a restaurant"
-                }
-                and not re.search(
-                    r"\b(something|spicy|under|below|budget|cheap|food)\b",
-                    query,
-                    re.IGNORECASE,
-                )
-            ):
-                result = {
+            if query and query.lower() not in {
+                "something", "restaurants", "food", "a restaurant"
+            }:
+                return {
                     "intent": "SEARCH_RESTAURANT_NAME",
                     "name": query,
+                    **({"city": name_match.group(2)} if name_match.group(2) else {}),
                 }
-                if name_match.group(2):
-                    result["city"] = name_match.group(2)
-                return result
 
     return {"intent": "LLM_REQUIRED"}
+
+
+

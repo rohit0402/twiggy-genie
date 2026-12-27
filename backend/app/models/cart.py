@@ -2,6 +2,7 @@ import uuid
 from sqlalchemy import ForeignKey, Numeric, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
+from sqlalchemy import JSON as SAJSON
 
 
 class Cart(Base):
@@ -15,6 +16,11 @@ class Cart(Base):
         ForeignKey("restaurants.id"), nullable=True
     )
     version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    request_allergens: Mapped[list] = mapped_column(
+        SAJSON, default=list, nullable=False
+    )
+
 
 
 class CartItem(Base):
